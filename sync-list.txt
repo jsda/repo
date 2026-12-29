@@ -1,0 +1,10 @@
+# 每行格式：上游仓库地址|上游分支|自定义名称|分类
+# 按分类字段创建分支同步；相同分类备份在相同分支下，未填写分类时按自定义名称创建分支。
+# 支持空行和以 # 开头的注释。
+
+https://github.com/cmliu/edgetunnel|main|edgetunnel|backup
+https://github.com/wukongdaily/ImmortalWrt-ImageBuilder|master|ImmortalWrt-ImageBuilder|backup
+# https://github.com/Micropoor/Micro8|master|Micro8|backup
+# https://github.com/ToyoDAdoubi/doubi|master|doubi|backup
+https://github.com/h5bp/server-configs-nginx|main|nginx-configs|backup
+https://github.com/endersonmenezes/free-disk-space|main|free-disk-space

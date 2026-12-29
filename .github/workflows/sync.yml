@@ -1,0 +1,111 @@
+name: Sync upstream repositories
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "10 6 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.TOKEN }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Sync repositories from sync-list.txt
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          LIST_FILE="sync-list.txt"
+          if [[ ! -f "$LIST_FILE" ]]; then
+            echo "::error::sync-list.txt was not found in the repository root."
+            exit 1
+          fi
+
+          trim() {
+            local value="$1"
+            value="${value#"${value%%[![:space:]]*}"}"
+            value="${value%"${value##*[![:space:]]}"}"
+            printf '%s' "$value"
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            line="$(trim "$line")"
+
+            [[ -z "$line" || "$line" == \#* ]] && continue
+
+            IFS='|' read -r upstream_url upstream_branch custom_name category extra <<< "$line"
+            upstream_url="$(trim "${upstream_url:-}")"
+            upstream_branch="$(trim "${upstream_branch:-}")"
+            custom_name="$(trim "${custom_name:-}")"
+            category="$(trim "${category:-}")"
+            extra="$(trim "${extra:-}")"
+
+            if [[ -z "$upstream_url" || -z "$upstream_branch" || -z "$custom_name" || -n "$extra" ]]; then
+              echo "::error::Invalid sync-list.txt line: $line"
+              exit 1
+            fi
+
+            if [[ ! "$custom_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Invalid custom name: $custom_name"
+              exit 1
+            fi
+
+            if [[ -n "$category" ]]; then
+              target_branch="$category"
+            else
+              target_branch="$custom_name"
+            fi
+
+            if ! git check-ref-format --branch "$target_branch" >/dev/null 2>&1; then
+              echo "::error::Invalid destination branch: $target_branch"
+              exit 1
+            fi
+
+            echo "Syncing $upstream_url ($upstream_branch) -> branch $target_branch"
+
+            if git ls-remote --exit-code --heads origin "$target_branch" >/dev/null 2>&1; then
+              git fetch origin "$target_branch"
+              git checkout -B "$target_branch" FETCH_HEAD
+            else
+              git checkout --orphan "$target_branch"
+              git rm -rf . >/dev/null 2>&1 || true
+              git clean -fdx
+            fi
+
+            git fetch --no-tags --depth=1 "$upstream_url" "$upstream_branch"
+
+            if [[ -n "$category" ]]; then
+              git rm -r -f --ignore-unmatch -- "$custom_name" >/dev/null 2>&1 || true
+              rm -rf -- "$custom_name"
+              git read-tree --prefix="$custom_name/" -u FETCH_HEAD
+            else
+              git rm -rf . >/dev/null 2>&1 || true
+              git clean -fdx
+              git read-tree --reset -u FETCH_HEAD
+            fi
+
+            git add -A
+            if git diff --cached --quiet; then
+              echo "No changes for $custom_name."
+            else
+              git commit -m "Sync $custom_name from $upstream_url ($upstream_branch)"
+              git push origin "HEAD:refs/heads/$target_branch"
+            fi
+          done < "$LIST_FILE"
